@@ -28,25 +28,23 @@ The reference build uses upstream revision `609512c8e2c7904ee35ca23cc855f09dc5d1
 
 Pixel-level reproduction of the original interface requires permission to reproduce the design. The port retains the requested controls and navigation in a visually distinct layout.
 
-## Verification report
+## Redesign verification
 
-| Area | Result |
+The optimization branch preserves the existing Rust feature set. The full audit, measurements and screenshots are in the [performance report](docs/performance/PERFORMANCE.md).
+
+| Area | Verification on the redesigned build |
 | --- | --- |
-| Start and navigation | The release exposes start exploration, previous/next, library, Feel, Hand, Info, Wear, Make, settings, keyboard guide, rotate, reset, and outline. The navigation follows the reference feature set in a distinct design. |
-| Library and bilingual content | Chrome displayed 149 reference entries, filtered the library, switched English/Hindi, updated exploration progress, and displayed the original descriptions and facts. |
-| Hand tracking | Chrome initialized the original MediaPipe runtime, consumed synthetic webcam video and 21-landmark packets, and released the video track on stop. |
-| Pinch gestures | Browser marker positions confirmed that pointing leaves the view steady, a pinch rotates the view between the two thresholds, and release settles. Rust tests also cover two-hand zoom and reacquisition. |
-| Models and selection | The Rust decoder validated all 135 original GLBs. Chrome exercised direct picking, textured-cell highlighting, and organ markers and opened all seven procedural scenes. The procedural geometry, material treatment, and optics are Rust reimplementations with different visual details. |
-| Multi-sensory output | Chrome exercised source audio retrieval, spatial audio scheduling, vibration invocation, the Braille label, the original ASL letter assets, and Hindi speech synthesis. The test intercepted physical output calls. |
-| Wearables | The viewer loads the original glove or either original hand mesh and marks the active virtual finger. Chrome verified loading the glove and updating the index actuator. |
-| Plates and cutouts | Chrome opened all ten tactile plates as 3D views with the original height and label maps. It checked the flat view, an original cutout, and a binary STL export. |
-| View and fallback controls | Chrome exercised the pointer, keyboard cycling, reset, auto-rotation, contrast, and X-ray options. Layout checks covered a 390 px phone viewport and 1440 px desktop viewport. Camera control remains opt-in. |
-| Model authoring | Chrome built a model from a text description, renamed and persisted a part, reopened it, and exported a valid STL. It also created and saved a photograph-based relief. Open-ended text uses a configured local Ollama instance. A mocked response verified the request and generated project workflow. Photograph input uses a Rust relief model in place of the upstream Hunyuan3D service. |
-| Offline and installation metadata | Chrome downloaded the complete pack. With the test server stopped, the app reloaded, reopened a saved model, opened an unused GLB, fetched plate data, served a 206 audio response, and loaded all three manifest icons. |
-| Asset import | The 670 requested source assets match the pinned checkout byte for byte. Cargo tests, strict WASM Clippy, and the production Trunk build passed. |
+| Navigation and library | Chromium opened all 149 entries in the overlay, filtered by name and category, and exercised previous and next, the keyboard guide, zoom, auto-rotate, Info, and the dock. The viewport was checked at 1440 px and 390 px. |
+| Models and selection | The Rust worker decoded every original exploration GLB and all three hand rigs. Chromium opened all seven generated science models, exercised keyboard and framebuffer pointer selection, and restored a deliberately lost WebGL context. Safari rendered nontransparent WebGL pixels, advanced to Plant cell, and selected its nucleus. |
+| Camera and gestures | Chromium started the original MediaPipe runtime with a synthetic webcam and consumed deterministic landmark sequences for pinch rotation, two-hand zoom, and loss of tracking. It released the fake webcam track on disable. The Rust gesture tests cover hysteresis and release damping. |
+| Sensory and language output | Chromium checked English and Hindi utterance requests, Braille, source ASL letters, settings, the simulated index actuator, synthetic vibration calls, a tone, and the original cow recording request. Actual speech and device vibration depend on the device. |
+| Plates and print | Chromium opened all ten tactile plates, checked an original cutout and the optics panel, switched to a flat plate diagram, and exported STL. |
+| Authoring | Chromium created text and photograph projects, renamed and persisted a part, reopened the text model, and invoked STL export. A mocked local Ollama endpoint verified model discovery and generation. |
+| Offline and assets | Chromium populated all 665 on-demand cache entries, reloaded offline, opened an unused model and plate, and checked cached audio byte ranges and manifest icons. A baseline-to-redesign worker upgrade retained progress, camera assets, and already downloaded files through an offline reload. All 670 imported files matched the pinned checkout byte for byte. |
+| Build | Rust formatting, four Rust tests, strict WASM Clippy, and the locked production Trunk build passed. |
 
 ## Remaining differences
 
-Pixel-level matching requires permission to reproduce the reference design. The port uses a distinct interface and Rust reimplementations of the generated science and lens scenes. The full upstream AR gesture set, animated animal and machine simulations, ISL mode, and Codex/Hunyuan3D authoring backends remain outside this build.
+The redesign independently implements the reference’s canvas-first interaction and charcoal-and-orange palette. The generated science and lens scenes use Rust implementations with their own visual details. The full upstream AR gesture set, animated animal and machine simulations, ISL mode, and Codex/Hunyuan3D authoring backends remain outside this build.
 
 Camera input requires permission and a secure context. A physical phone or wearable vibration test requires suitable hardware. Browsers only expose device vibration on supported platforms and use the voices installed in the browser or operating system. The glove, bone-conduction and Braille readouts are on-screen simulations. Physical wearables would require a device and its communication protocol.
