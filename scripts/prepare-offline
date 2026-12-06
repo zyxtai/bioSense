@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Write the service worker entry and an inventory of this Trunk build."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+root = Path(os.environ["TRUNK_STAGING_DIR"])
+module, = (path for path in root.glob("praya-touch-rs-*.js") if path.is_file())
+binary, = root.glob("praya-touch-rs-*_bg.wasm")
+files = [
+    (path.relative_to(root).as_posix(), path.stat().st_size)
+    for path in sorted(root.rglob("*"))
+    if path.is_file() and not path.name.startswith(".")
+]
+revision = (root / "upstream" / "REVISION").read_text().strip()
+shell_id = hashlib.sha256(binary.read_bytes())
+shell_id.update((root / "index.html").read_bytes())
+shell_id.update(Path("web/sw.js").read_bytes())
+shell_id.update(revision.encode())
+shell = [name for name, _ in files if not name.startswith("upstream/")]
+shell += [
+    name for name, _ in files
+    if name.startswith(("upstream/mediapipe/", "upstream/draco/"))
+    or name in (
+        "upstream/assets/vision_bundle-Cn77874a.js",
+        "upstream/models/animal-cell.glb", "upstream/thumbs/animal.png",
+        "upstream/favicon.svg", "upstream/apple-touch-icon.png", "upstream/icon-192.png",
+        "upstream/icon-512.png", "upstream/icon-maskable-512.png",
+    )
+]
+manifest = {
+    "shell": shell,
+    "pack": sorted(set(name for name, _ in files if name.startswith("upstream/")) - set(shell)),
+    "bytes": sum(size for name, size in files if name.startswith("upstream/") and name not in shell),
+}
+(root / "offline-assets.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
+entry = Path("web/sw.js").read_text()
+for key, value in {
+    "__MODULE__": f"./{module.name}",
+    "__WASM__": f"./{binary.name}",
+    "__SHELL__": f"praya-rust-shell-{shell_id.hexdigest()[:20]}",
+    "__PACK__": f"praya-rust-pack-{revision}",
+}.items():
+    entry = entry.replace(key, value)
+(root / "sw.js").write_text(entry)

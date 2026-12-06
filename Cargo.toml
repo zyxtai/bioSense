@@ -1,0 +1,39 @@
+[package]
+name = "praya-touch-rs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+[dev-dependencies]
+glam = "0.30"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+glam = "0.30"
+draco-core = { version = "2.5.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+draco-gltf = { version = "0.11.1", default-features = false }
+gltf = { version = "1.4", default-features = false, features = ["allow_empty_texture", "extensions", "names", "utils", "KHR_materials_unlit", "KHR_texture_transform"] }
+three-d = { version = "0.19", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam",
+    "BaseAudioContext", "Cache", "CacheStorage", "Headers", "MessageChannel", "MessageEvent", "MessagePort", "RegistrationOptions", "Request", "RequestInit", "RequestMode", "ResponseInit", "ServiceWorker", "ServiceWorkerContainer", "ServiceWorkerGlobalScope", "ServiceWorkerRegistration", "ServiceWorkerUpdateViaCache", "Url", "WorkerGlobalScope", "CanvasRenderingContext2d", "Performance", "Document", "DomRect", "Element", "Event", "EventTarget", "GainNode",
+    "Blob", "BlobPropertyBag", "File", "FileList", "HtmlAnchorElement", "HtmlDialogElement", "HtmlTextAreaElement", "HtmlAudioElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement",
+    "MediaElementAudioSourceNode", "HtmlMediaElement", "HtmlSelectElement", "HtmlVideoElement", "KeyboardEvent", "Location", "Navigator",
+    "Node", "OscillatorNode", "OscillatorType", "PointerEvent", "Response", "Storage",
+    "StereoPannerNode", "SpeechSynthesis", "SpeechSynthesisUtterance", "WebGl2RenderingContext",
+    "WheelEvent", "Window", "console"
+] }
+
+[profile.release]
+lto = true
+opt-level = 3

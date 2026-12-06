@@ -1,0 +1,10 @@
+[build]
+public_url = "./"
+
+[watch]
+ignore = ["upstream"]
+
+[[hooks]]
+stage = "post_build"
+command = "python3"
+command_arguments = ["scripts/prepare-offline"]

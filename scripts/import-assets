@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+revision=609512c8e2c7904ee35ca23cc855f09dc5d1e28c
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+temporary=$(mktemp -d)
+trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+
+if [ "$#" -gt 1 ]; then
+    echo "Usage: scripts/import-assets [path-to-praya-touch-checkout]" >&2
+    exit 2
+fi
+
+if [ "$#" -eq 1 ]; then
+    source_dir=$(CDPATH= cd -- "$1" && pwd)
+    if [ "$(git -C "$source_dir" rev-parse HEAD)" != "$revision" ]; then
+        echo "Expected upstream revision $revision." >&2
+        exit 1
+    fi
+else
+    curl --fail --location --retry 2 \
+        "https://codeload.github.com/prathamjain3d-beep/praya-touch/tar.gz/$revision" \
+        -o "$temporary/source.tar.gz"
+    tar -xzf "$temporary/source.tar.gz" -C "$temporary"
+    source_dir="$temporary/praya-touch-$revision"
+fi
+
+for folder in assets cutouts draco mediapipe models plates signs sounds thumbs; do
+    cp -R "$source_dir/$folder" "$temporary/$folder"
+done
+for item in favicon.svg apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png; do
+    cp "$source_dir/$item" "$temporary/$item"
+done
+printf '%s\n' "$revision" > "$temporary/REVISION"
+mkdir -p "$root/upstream"
+for item in assets cutouts draco mediapipe models plates signs sounds thumbs \
+    favicon.svg apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png REVISION; do
+    cp -R "$temporary/$item" "$root/upstream/"
+done

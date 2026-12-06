@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore cells, organs and more by touch, sound, Braille and sight.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./upstream/apple-touch-icon.png">
+  <link data-trunk rel="copy-file" href="web/manifest.webmanifest">
+  <meta name="theme-color" content="#111a17">
+  <title>Praya Touch · Model explorer</title>
+  <link data-trunk rel="rust" data-wasm-opt="0">
+  <link rel="icon" href="./upstream/favicon.svg" type="image/svg+xml">
+  <link data-trunk rel="css" href="web/style.css">
+  <link data-trunk rel="copy-dir" href="upstream">
+</head>
+<body>
+  <a class="skip" href="#viewer">Skip to model viewer</a>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">⠏</span><strong>Praya Touch</strong></div>
+    <div class="top-actions">
+      <button id="settings-toggle" type="button" aria-controls="settings-panel">Settings</button>
+      <button id="help-toggle" type="button" aria-controls="keys-panel" aria-label="Keyboard guide">?</button>
+      <button id="sound" type="button" aria-pressed="false">Sound off</button>
+      <button id="language" type="button" lang="hi" aria-label="हिन्दी">हिन्दी</button>
+    </div>
+  </header>
+  <section id="welcome" class="welcome" aria-label="Start exploring">
+    <p id="welcome-copy">Explore a model with your pointer, keyboard, or camera.</p>
+    <button id="welcome-start" type="button">Start exploring</button>
+  </section>
+  <main class="workbench">
+    <aside class="library" aria-labelledby="library-title">
+      <h2 id="library-title">Model library</h2>
+      <label for="search" class="sr-only" id="search-label">Search models</label>
+      <input id="search" type="search" placeholder="Search models" autocomplete="off">
+      <label for="category" class="sr-only" id="category-label">Category</label>
+      <select id="category"></select>
+      <div id="catalog" class="catalog"></div>
+    </aside>
+    <section id="viewer" class="viewer" aria-labelledby="model-title">
+      <div class="model-nav">
+        <button id="previous" type="button" aria-label="Previous model">←</button>
+        <button id="choose-model" type="button">Choose model</button>
+        <button id="next" type="button" aria-label="Next model">→</button>
+        <span id="exploration-count"></span>
+      </div>
+      <div class="viewer-heading"><div><p class="category-name" id="model-category"></p><h1 id="model-title"></h1></div>
+        <button id="outline" class="primary" type="button">Read outline</button>
+      </div>
+      <div id="viewport" class="viewport" tabindex="0" role="region" aria-label="Interactive model" aria-describedby="viewer-help">
+        <video id="camera-video" playsinline muted hidden aria-hidden="true"></video>
+        <canvas id="canvas" aria-hidden="true"></canvas>
+        <canvas id="hand-layer" aria-hidden="true" hidden></canvas>
+        <canvas id="trail-layer" aria-hidden="true" hidden></canvas>
+        <img id="plate" alt="" hidden>
+        <div id="markers" class="markers" aria-hidden="true" hidden></div>
+        <div id="cursor" class="cursor" hidden aria-hidden="true"></div>
+        <div id="status" class="status" role="status"></div>
+        <div class="view-tools">
+          <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button id="reset" type="button">Reset view</button>
+        </div>
+      </div>
+      <p id="viewer-help" class="help">Drag to rotate. Move your pointer or use arrow keys to explore. Press Enter to hear the selected part.</p>
+      <div class="viewer-options">
+        <button id="feel" type="button" aria-pressed="false">Feel</button>
+        <button id="camera" type="button" aria-pressed="false">Hand</button>
+        <button id="info-toggle" type="button" aria-controls="info-panel">Info</button>
+        <button id="wear-toggle" type="button" aria-controls="wear-panel" aria-expanded="false">Wear</button>
+        <button id="maker-toggle" type="button" aria-controls="maker-panel">Make</button>
+        <button id="auto-rotate" type="button" aria-pressed="false">Auto-rotate</button>
+        <button id="lens-toggle" type="button" aria-controls="lens-panel" hidden>Lens</button>
+        <button id="cutout-toggle" type="button" aria-pressed="false">Cutout view</button>
+        <button id="plate-toggle" type="button" aria-pressed="false" hidden>Flat diagram</button>
+        <button id="plate-export" type="button" hidden>Export STL</button>
+        <label id="marker-option" hidden><input id="show-markers" type="checkbox" checked> <span id="markers-label">Part markers</span></label>
+        <label><input id="vibration" type="checkbox"> <span id="vibration-label">Vibration</span></label>
+      </div>
+      <p id="camera-status" class="help" role="status" hidden></p>
+      <label id="camera-field" class="camera-field" hidden><span id="camera-field-label">Field of view</span><input id="camera-fov" type="range" min="25" max="70" value="41"></label>
+    </section>
+    <aside class="details" aria-labelledby="details-title">
+      <h2 id="details-title">Touch readout</h2>
+      <div id="readout" class="readout" aria-live="polite" aria-atomic="true">
+        <h3 id="part-name"></h3><p id="part-description"></p>
+      </div>
+      <div class="accessibility-output">
+        <div id="braille-section"><h3 id="braille-title">Braille</h3><p id="braille" class="braille" aria-hidden="true"></p></div>
+        <details id="asl-section"><summary id="asl-title">ASL fingerspelling</summary><div id="asl" class="asl"></div></details>
+      </div>
+      <section class="haptics" id="wear-panel" hidden>
+        <h3 id="haptic-title">Glove simulation</h3>
+        <label class="glove-select">Hand model <select id="glove-select"><option value="glove-right">Right glove</option><option value="hand-right">Right hand</option><option value="hand-left">Left hand</option></select></label>
+        <canvas id="glove-canvas" aria-label="Original Praya glove model"></canvas>
+        <div id="actuators" class="actuators" aria-label="Glove actuators">
+          <button type="button" data-finger="0" aria-pressed="false">Thumb</button>
+          <button type="button" data-finger="1" aria-pressed="false">Index</button>
+          <button type="button" data-finger="2" aria-pressed="false">Middle</button>
+          <button type="button" data-finger="3" aria-pressed="false">Ring</button>
+          <button type="button" data-finger="4" aria-pressed="false">Little</button>
+          <button type="button" data-finger="5" aria-pressed="false">Palm</button>
+        </div>
+        <p id="haptic-state" class="help"></p>
+      </section>
+      <h3 id="parts-title">Parts to explore</h3>
+      <div id="parts" class="parts"></div>
+    </aside>
+  </main>
+  <dialog id="settings-panel" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <div class="settings-grid">
+      <label><span id="look-label">Model appearance</span><select id="look"><option value="studio">Studio</option><option value="natural">Natural</option><option value="relief">3D print</option><option value="xray">X-ray</option></select></label>
+      <label><span id="theme-label">Theme</span><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label>
+      <label><span id="size-label">Text size</span><select id="size"><option value="standard">Standard</option><option value="large">Large</option><option value="classroom">Classroom</option></select></label>
+      <label><span id="hand-display-label">Hand display</span><select id="hand-display"><option value="ghost">Skeleton</option><option value="glove">Glove</option><option value="tips">Fingertips</option></select></label>
+      <label><span id="touch-trail-label">Touch trail</span><select id="touch-trail"><option value="off">Off</option><option value="trail">Recent</option><option value="path">Full path</option></select></label>
+      <label><span id="sign-display-label">Sign letters</span><select id="sign-display"><option value="asl">ASL</option><option value="off">Off</option></select></label>
+    </div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+  <dialog id="keys-panel" aria-labelledby="keys-title">
+    <h2 id="keys-title">Explore and control the viewer</h2>
+    <dl class="key-guide">
+      <dt>↑ ↓ ← →</dt><dd>Move the fingertip. Hold Shift for smaller steps.</dd>
+      <dt>[ ]</dt><dd>Select previous or next part.</dd>
+      <dt>Enter / O</dt><dd>Speak the part or the model outline.</dd>
+      <dt>B / I / H / ?</dt><dd>Library, information, reset, and this guide.</dd>
+      <dt>+ / −</dt><dd>Zoom in or out.</dd>
+      <dt>Pinch</dt><dd>Bring thumb and index finger together, then move your hand to rotate. Release to stop.</dd>
+      <dt>Two pinches</dt><dd>Move pinched hands apart or together to zoom.</dd>
+    </dl>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+  <dialog id="info-panel" aria-labelledby="info-name">
+    <h2 id="info-name"></h2>
+    <p id="info-overview"></p>
+    <dl id="info-facts"></dl>
+    <p id="info-note"></p>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+  <dialog id="lens-panel" aria-labelledby="lens-title">
+    <h2 id="lens-title">Optical view</h2>
+    <canvas id="lens-canvas" width="380" height="260"></canvas>
+    <div class="settings-grid">
+      <label>Magnification<input id="magnification" type="range" min="1" max="6" step="0.25" value="2"></label>
+      <label>Focus<input id="lens-focus" type="range" min="0" max="100" value="44"></label>
+      <label>Lighting<input id="lens-light" type="range" min="10" max="100" value="74"></label>
+    </div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+  <dialog id="maker-panel" aria-labelledby="maker-title">
+    <h2 id="maker-title">Make a model</h2>
+    <div class="settings-grid">
+      <label>Model name<input id="maker-name" maxlength="96" placeholder="Model name"></label>
+      <label>Describe a model<textarea id="maker-prompt" maxlength="1500" placeholder="A blue sphere with an orange ring"></textarea></label>
+      <label><span>Use a local Ollama model</span><input id="maker-ai" type="checkbox"></label>
+      <label>Or choose a photograph<input id="maker-photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    </div>
+    <div class="model-nav">
+      <button id="maker-create" type="button">Make it</button>
+      <button id="maker-export" type="button" disabled>Export STL</button>
+      <button id="maker-open" type="button" disabled>Open model</button>
+    </div>
+    <p id="maker-status" role="status"></p>
+    <div id="maker-parts"></div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+  <section class="offline-controls" aria-labelledby="offline-title"><h2 id="offline-title">Offline library</h2><button id="offline-download" type="button">Download assets</button><p id="offline-status" role="status"></p></section>
+  <footer><a href="https://github.com/prathamjain3d-beep/praya-touch">Praya Touch assets</a><span aria-hidden="true">·</span><a href="https://github.com/thebuggeddev/anatomy">Organ models</a><span aria-hidden="true">·</span><a href="https://vinish.dev/free-3d-models">Vinish 3D models</a></footer>
+  <noscript>This explorer requires JavaScript to start its WebAssembly module.</noscript>
+</body>
+</html>
