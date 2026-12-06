@@ -1,13 +1,13 @@
 {
   "id": "./",
-  "name": "Praya Touch",
-  "short_name": "Praya Touch",
+  "name": "BioSense",
+  "short_name": "BioSense",
   "description": "Explore cells, organs and more through touch, sound, Braille and sight.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#111a17",
-  "theme_color": "#111a17",
+  "background_color": "#0a0b0d",
+  "theme_color": "#0a0b0d",
   "icons": [
     { "src": "upstream/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "upstream/icon-512.png", "sizes": "512x512", "type": "image/png" },

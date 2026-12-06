@@ -5,7 +5,7 @@ export function stopHandTracking(video) {
     const session = sessions.get(video);
     if (!session) return;
     sessions.delete(video);
-    cancelAnimationFrame(session.frame);
+    session.cancelFrame?.(session.frame);
     session.stream?.getTracks().forEach(track => track.stop());
     session.tracker?.close();
     video.pause();
@@ -44,6 +44,13 @@ export async function startHandTracking(video, onFrame, onError) {
             return false;
         }
         session.tracker = tracker;
+        const landmarks = new Float32Array(126);
+        const views = [landmarks.subarray(0, 0), landmarks.subarray(0, 63), landmarks];
+        const videoFrames = typeof video.requestVideoFrameCallback === "function";
+        const schedule = videoFrames
+            ? video.requestVideoFrameCallback.bind(video) : requestAnimationFrame;
+        session.cancelFrame = videoFrames
+            ? video.cancelVideoFrameCallback.bind(video) : cancelAnimationFrame;
         let lastTime = -1;
         const frame = timestamp => {
             if (!active()) return;
@@ -51,24 +58,23 @@ export async function startHandTracking(video, onFrame, onError) {
                 if (video.readyState >= 2 && video.currentTime !== lastTime) {
                     lastTime = video.currentTime;
                     const hands = tracker.detectForVideo(video, timestamp).landmarks;
-                    const coordinates = new Float32Array(hands.length * 63);
                     let offset = 0;
                     for (const hand of hands) {
                         for (const point of hand) {
-                            coordinates[offset++] = 1 - point.x;
-                            coordinates[offset++] = point.y;
-                            coordinates[offset++] = point.z;
+                            landmarks[offset++] = 1 - point.x;
+                            landmarks[offset++] = point.y;
+                            landmarks[offset++] = point.z;
                         }
                     }
-                    onFrame(coordinates, timestamp, video.videoHeight / Math.max(video.videoWidth, 1));
+                    onFrame(views[hands.length], timestamp, video.videoHeight / Math.max(video.videoWidth, 1));
                 }
-                session.frame = requestAnimationFrame(frame);
+                session.frame = schedule(frame);
             } catch (error) {
                 stopHandTracking(video);
                 onError(String(error));
             }
         };
-        session.frame = requestAnimationFrame(frame);
+        session.frame = schedule(frame);
         return true;
     } catch (error) {
         if (!active()) return false;

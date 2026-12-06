@@ -15,17 +15,24 @@ files = [
     if path.is_file() and not path.name.startswith(".")
 ]
 revision = (root / "upstream" / "REVISION").read_text().strip()
-shell_id = hashlib.sha256(binary.read_bytes())
-shell_id.update((root / "index.html").read_bytes())
+pack_id = f"praya-rust-pack-{revision}"
+worker = (Path("web/model-worker.js").read_text()
+          .replace("__MODULE__", f"./{module.name}")
+          .replace("__WASM__", f"./{binary.name}").replace("__PACK__", pack_id))
+(root / "model-worker.js").write_text(worker)
+shell_id = hashlib.sha256()
 shell_id.update(Path("web/sw.js").read_bytes())
+shell_id.update(worker.encode())
+for name, _ in files:
+    if not name.startswith("upstream/"):
+        shell_id.update(name.encode())
+        shell_id.update((root / name).read_bytes())
 shell_id.update(revision.encode())
-shell = [name for name, _ in files if not name.startswith("upstream/")]
+shell = ["model-worker.js", *(name for name, _ in files if not name.startswith("upstream/"))]
 shell += [
     name for name, _ in files
-    if name.startswith(("upstream/mediapipe/", "upstream/draco/"))
-    or name in (
-        "upstream/assets/vision_bundle-Cn77874a.js",
-        "upstream/models/animal-cell.glb", "upstream/thumbs/animal.png",
+    if name in (
+        "upstream/thumbs/animal.png",
         "upstream/favicon.svg", "upstream/apple-touch-icon.png", "upstream/icon-192.png",
         "upstream/icon-512.png", "upstream/icon-maskable-512.png",
     )
@@ -41,7 +48,7 @@ for key, value in {
     "__MODULE__": f"./{module.name}",
     "__WASM__": f"./{binary.name}",
     "__SHELL__": f"praya-rust-shell-{shell_id.hexdigest()[:20]}",
-    "__PACK__": f"praya-rust-pack-{revision}",
+    "__PACK__": pack_id,
 }.items():
     entry = entry.replace(key, value)
 (root / "sw.js").write_text(entry)

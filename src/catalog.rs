@@ -184,13 +184,17 @@ impl Part {
 }
 
 pub fn entries() -> Result<Vec<Entry>, serde_json::Error> {
-    let mut entries: Vec<Entry> = serde_json::from_str(include_str!("catalog.json"))?;
+    let mut entries = model_entries()?;
     let mut details: HashMap<String, Details> =
         serde_json::from_str(include_str!("catalog_details.json"))?;
     for entry in &mut entries {
         entry.details = details.remove(&entry.id).unwrap_or_default();
     }
     Ok(entries)
+}
+
+pub fn model_entries() -> Result<Vec<Entry>, serde_json::Error> {
+    serde_json::from_str(include_str!("catalog.json"))
 }
 
 pub fn group_name(group: &str, language: Language) -> &'static str {

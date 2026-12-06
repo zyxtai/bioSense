@@ -1,5 +1,5 @@
 // The browser requires a service-worker script entry point. Cache policy lives in Rust.
-import init, { install_offline, activate_offline, respond_offline, download_offline } from "__MODULE__";
+import init, { install_offline, activate_offline, respond_offline, download_offline, remember_model } from "__MODULE__";
 
 const shell = "__SHELL__";
 const pack = "__PACK__";
@@ -17,10 +17,16 @@ self.addEventListener("activate", event => {
 });
 self.addEventListener("fetch", event => {
     if (event.request.method === "GET" && event.request.url.startsWith(self.registration.scope)) {
-        event.respondWith(ready.then(() => respond_offline(event.request, shell, pack)));
+        let write;
+        const response = ready.then(() => respond_offline(event.request, shell, pack, task => { write = task; }));
+        event.respondWith(response);
+        event.waitUntil(response.then(() => write).catch(() => {}));
     }
 });
 self.addEventListener("message", event => {
+    if (typeof event.data === "string" && event.data.startsWith("remember:")) {
+        event.waitUntil(ready.then(() => remember_model(event.data.slice(9), pack)).catch(() => {}));
+    }
     if (event.data === "download" && event.ports.length === 1) {
         const port = event.ports[0];
         event.waitUntil(ready.then(() => download_offline(shell, pack, port))

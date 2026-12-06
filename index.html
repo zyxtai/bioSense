@@ -7,81 +7,53 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./upstream/apple-touch-icon.png">
   <link data-trunk rel="copy-file" href="web/manifest.webmanifest">
-  <meta name="theme-color" content="#111a17">
-  <title>Praya Touch · Model explorer</title>
+  <meta name="theme-color" content="#0a0b0d">
+  <title>BioSense · Model explorer</title>
   <link data-trunk rel="rust" data-wasm-opt="0">
   <link rel="icon" href="./upstream/favicon.svg" type="image/svg+xml">
   <link data-trunk rel="css" href="web/style.css">
   <link data-trunk rel="copy-dir" href="upstream">
+  <link data-trunk rel="copy-dir" href="web/fonts">
 </head>
 <body>
-  <a class="skip" href="#viewer">Skip to model viewer</a>
+  <a class="skip" href="#viewport">Skip to model viewer</a>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">⠏</span><strong>Praya Touch</strong></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>BioSense</strong></div>
     <div class="top-actions">
-      <button id="settings-toggle" type="button" aria-controls="settings-panel">Settings</button>
-      <button id="help-toggle" type="button" aria-controls="keys-panel" aria-label="Keyboard guide">?</button>
+      <button id="help-toggle" class="icon-button" type="button" aria-controls="keys-panel" aria-label="Keyboard guide" title="Keyboard guide">?</button>
       <button id="sound" type="button" aria-pressed="false">Sound off</button>
       <button id="language" type="button" lang="hi" aria-label="हिन्दी">हिन्दी</button>
+      <button id="settings-toggle" type="button" aria-controls="settings-panel">Settings</button>
     </div>
   </header>
-  <section id="welcome" class="welcome" aria-label="Start exploring">
-    <p id="welcome-copy">Explore a model with your pointer, keyboard, or camera.</p>
-    <button id="welcome-start" type="button">Start exploring</button>
-  </section>
-  <main class="workbench">
-    <aside class="library" aria-labelledby="library-title">
-      <h2 id="library-title">Model library</h2>
-      <label for="search" class="sr-only" id="search-label">Search models</label>
-      <input id="search" type="search" placeholder="Search models" autocomplete="off">
-      <label for="category" class="sr-only" id="category-label">Category</label>
-      <select id="category"></select>
-      <div id="catalog" class="catalog"></div>
-    </aside>
-    <section id="viewer" class="viewer" aria-labelledby="model-title">
-      <div class="model-nav">
-        <button id="previous" type="button" aria-label="Previous model">←</button>
-        <button id="choose-model" type="button">Choose model</button>
-        <button id="next" type="button" aria-label="Next model">→</button>
-        <span id="exploration-count"></span>
+  <main id="viewer" class="viewer" aria-labelledby="model-title">
+    <div id="viewport" class="viewport" tabindex="0" role="region" aria-label="Interactive model" aria-describedby="viewer-help">
+      <div class="orbit-guides" aria-hidden="true"><i></i><i></i><i></i></div>
+      <video id="camera-video" playsinline muted hidden aria-hidden="true"></video>
+      <canvas id="canvas" aria-hidden="true"></canvas>
+      <img id="loading-poster" src="./upstream/thumbs/animal.png" fetchpriority="low" alt="" aria-hidden="true">
+      <canvas id="hand-layer" aria-hidden="true" hidden></canvas>
+      <canvas id="trail-layer" aria-hidden="true" hidden></canvas>
+      <img id="plate" alt="" hidden>
+      <div id="markers" class="markers" aria-hidden="true" hidden></div>
+      <div id="cursor" class="cursor" hidden aria-hidden="true"></div>
+      <div id="status" class="status" role="status">Loading model…</div>
+      <div class="view-tools">
+        <button id="zoom-out" class="icon-button" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+        <button id="zoom-in" class="icon-button" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+        <button id="reset" type="button">Reset view</button>
       </div>
-      <div class="viewer-heading"><div><p class="category-name" id="model-category"></p><h1 id="model-title"></h1></div>
-        <button id="outline" class="primary" type="button">Read outline</button>
-      </div>
-      <div id="viewport" class="viewport" tabindex="0" role="region" aria-label="Interactive model" aria-describedby="viewer-help">
-        <video id="camera-video" playsinline muted hidden aria-hidden="true"></video>
-        <canvas id="canvas" aria-hidden="true"></canvas>
-        <canvas id="hand-layer" aria-hidden="true" hidden></canvas>
-        <canvas id="trail-layer" aria-hidden="true" hidden></canvas>
-        <img id="plate" alt="" hidden>
-        <div id="markers" class="markers" aria-hidden="true" hidden></div>
-        <div id="cursor" class="cursor" hidden aria-hidden="true"></div>
-        <div id="status" class="status" role="status"></div>
-        <div class="view-tools">
-          <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
-          <button id="reset" type="button">Reset view</button>
-        </div>
-      </div>
-      <p id="viewer-help" class="help">Drag to rotate. Move your pointer or use arrow keys to explore. Press Enter to hear the selected part.</p>
-      <div class="viewer-options">
-        <button id="feel" type="button" aria-pressed="false">Feel</button>
-        <button id="camera" type="button" aria-pressed="false">Hand</button>
-        <button id="info-toggle" type="button" aria-controls="info-panel">Info</button>
-        <button id="wear-toggle" type="button" aria-controls="wear-panel" aria-expanded="false">Wear</button>
-        <button id="maker-toggle" type="button" aria-controls="maker-panel">Make</button>
-        <button id="auto-rotate" type="button" aria-pressed="false">Auto-rotate</button>
-        <button id="lens-toggle" type="button" aria-controls="lens-panel" hidden>Lens</button>
-        <button id="cutout-toggle" type="button" aria-pressed="false">Cutout view</button>
-        <button id="plate-toggle" type="button" aria-pressed="false" hidden>Flat diagram</button>
-        <button id="plate-export" type="button" hidden>Export STL</button>
-        <label id="marker-option" hidden><input id="show-markers" type="checkbox" checked> <span id="markers-label">Part markers</span></label>
-        <label><input id="vibration" type="checkbox"> <span id="vibration-label">Vibration</span></label>
-      </div>
-      <p id="camera-status" class="help" role="status" hidden></p>
-      <label id="camera-field" class="camera-field" hidden><span id="camera-field-label">Field of view</span><input id="camera-fov" type="range" min="25" max="70" value="41"></label>
+    </div>
+    <div class="viewer-heading">
+      <p class="category-name" id="model-category">Cell biology</p><h1 id="model-title">Animal cell</h1>
+      <button id="outline" type="button">Read outline</button>
+    </div>
+    <p id="viewer-help" class="sr-only"></p>
+    <section id="welcome" class="welcome" aria-label="Start exploring">
+      <p id="welcome-copy">Explore a model with your pointer, keyboard, or camera.</p>
+      <button id="welcome-start" class="primary" type="button">Start exploring</button>
     </section>
-    <aside class="details" aria-labelledby="details-title">
+    <aside id="readout-panel" class="details surface" aria-labelledby="details-title">
       <h2 id="details-title">Touch readout</h2>
       <div id="readout" class="readout" aria-live="polite" aria-atomic="true">
         <h3 id="part-name"></h3><p id="part-description"></p>
@@ -90,8 +62,13 @@
         <div id="braille-section"><h3 id="braille-title">Braille</h3><p id="braille" class="braille" aria-hidden="true"></p></div>
         <details id="asl-section"><summary id="asl-title">ASL fingerspelling</summary><div id="asl" class="asl"></div></details>
       </div>
+      <h3 id="parts-title" class="section-label">Parts to explore</h3>
+      <div id="parts" class="parts"></div>
+    </aside>
       <section class="haptics" id="wear-panel" hidden>
+        <p id="wear-simulation" class="section-label">Simulated actuators</p>
         <h3 id="haptic-title">Glove simulation</h3>
+        <p id="wear-contact" aria-live="polite"></p>
         <label class="glove-select">Hand model <select id="glove-select"><option value="glove-right">Right glove</option><option value="hand-right">Right hand</option><option value="hand-left">Left hand</option></select></label>
         <canvas id="glove-canvas" aria-label="Original Praya glove model"></canvas>
         <div id="actuators" class="actuators" aria-label="Glove actuators">
@@ -104,10 +81,61 @@
         </div>
         <p id="haptic-state" class="help"></p>
       </section>
-      <h3 id="parts-title">Parts to explore</h3>
-      <div id="parts" class="parts"></div>
-    </aside>
+    <p id="camera-status" class="camera-status" role="status" hidden></p>
+    <label id="camera-field" class="camera-field" hidden><span id="camera-field-label">Field of view</span><input id="camera-fov" type="range" min="25" max="70" value="41"></label>
+    <div class="dock-area">
+      <details class="viewer-options surface">
+        <summary id="view-options-label">View controls</summary>
+        <div class="option-items">
+        <button id="auto-rotate" type="button" aria-pressed="false">Auto-rotate</button>
+        <button id="lens-toggle" type="button" aria-controls="lens-panel" hidden>Lens</button>
+        <button id="cutout-toggle" type="button" aria-pressed="false">Cutout view</button>
+        <button id="plate-toggle" type="button" aria-pressed="false" hidden>Flat diagram</button>
+        <button id="plate-export" type="button" hidden>Export STL</button>
+        <label id="marker-option" hidden><input id="show-markers" type="checkbox" checked> <span id="markers-label">Part markers</span></label>
+        <label><input id="vibration" type="checkbox"> <span id="vibration-label">Vibration</span></label>
+        </div>
+      </details>
+      <nav class="dock surface" aria-label="Explorer controls">
+        <div class="model-nav">
+          <button id="previous" class="icon-button" type="button" aria-label="Previous model" title="Previous model">←</button>
+          <button id="choose-model" type="button" aria-controls="library-panel">Model library</button>
+          <button id="next" class="icon-button" type="button" aria-label="Next model" title="Next model">→</button>
+          <div class="exploration"><span id="exploration-count"></span><progress id="exploration-progress" value="0" max="8" aria-labelledby="exploration-count"></progress></div>
+        </div>
+        <div class="mode-nav">
+          <button id="feel" type="button" aria-pressed="false">Feel</button>
+          <button id="camera" type="button" aria-pressed="false">Hand</button>
+          <button id="readout-toggle" type="button" aria-controls="readout-panel">Parts</button>
+          <button id="info-toggle" type="button" aria-controls="info-panel">Info</button>
+          <button id="wear-toggle" type="button" aria-controls="wear-panel" aria-expanded="false">Wear</button>
+          <button id="maker-toggle" type="button" aria-controls="maker-panel">Make</button>
+        </div>
+      </nav>
+    </div>
   </main>
+  <dialog id="library-panel" class="library" aria-labelledby="library-title">
+    <header class="panel-header">
+      <h2 id="library-title">Model library</h2>
+      <form method="dialog"><button class="icon-button" type="submit" aria-label="Close model library" title="Close model library">×</button></form>
+    </header>
+    <div class="library-filters">
+      <label for="search" class="sr-only" id="search-label">Search models</label>
+      <input id="search" type="search" placeholder="Search models" autocomplete="off">
+      <label for="category" class="sr-only" id="category-label">Category</label>
+      <select id="category"></select>
+    </div>
+    <div class="library-content">
+      <div id="catalog" class="catalog"></div>
+      <section class="library-preview" aria-labelledby="preview-name">
+        <img id="preview-thumb" alt="" loading="lazy">
+        <h3 id="preview-name"></h3>
+        <p id="preview-progress"></p>
+        <p id="preview-copy"></p>
+        <dl id="preview-facts"></dl>
+      </section>
+    </div>
+  </dialog>
   <dialog id="settings-panel" aria-labelledby="settings-title">
     <h2 id="settings-title">Settings</h2>
     <div class="settings-grid">
@@ -118,6 +146,8 @@
       <label><span id="touch-trail-label">Touch trail</span><select id="touch-trail"><option value="off">Off</option><option value="trail">Recent</option><option value="path">Full path</option></select></label>
       <label><span id="sign-display-label">Sign letters</span><select id="sign-display"><option value="asl">ASL</option><option value="off">Off</option></select></label>
     </div>
+  <section class="offline-controls" aria-labelledby="offline-title"><h2 id="offline-title">Offline library</h2><button id="offline-download" type="button">Download assets</button><p id="offline-status" role="status"></p></section>
+  <footer><a href="https://github.com/prathamjain3d-beep/praya-touch">Praya Touch assets</a><span aria-hidden="true">·</span><a href="https://github.com/thebuggeddev/anatomy">Organ models</a><span aria-hidden="true">·</span><a href="https://vinish.dev/free-3d-models">Vinish 3D models</a></footer>
     <form method="dialog"><button type="submit">Close</button></form>
   </dialog>
   <dialog id="keys-panel" aria-labelledby="keys-title">
@@ -152,11 +182,16 @@
   </dialog>
   <dialog id="maker-panel" aria-labelledby="maker-title">
     <h2 id="maker-title">Make a model</h2>
-    <div class="settings-grid">
-      <label>Model name<input id="maker-name" maxlength="96" placeholder="Model name"></label>
-      <label>Describe a model<textarea id="maker-prompt" maxlength="1500" placeholder="A blue sphere with an orange ring"></textarea></label>
-      <label><span>Use a local Ollama model</span><input id="maker-ai" type="checkbox"></label>
-      <label>Or choose a photograph<input id="maker-photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <fieldset class="maker-source">
+      <legend id="maker-source-title" class="sr-only">Model input</legend>
+      <input id="maker-mode-text" name="maker-mode" type="radio" checked><label id="maker-text-label" for="maker-mode-text">Description</label>
+      <input id="maker-mode-photo" name="maker-mode" type="radio"><label id="maker-photo-mode-label" for="maker-mode-photo">Photograph</label>
+    </fieldset>
+    <div class="settings-grid maker-fields">
+      <label><span id="maker-name-label">Model name</span><input id="maker-name" maxlength="96" placeholder="Model name"></label>
+      <label class="maker-description"><span id="maker-prompt-label">Describe a model</span><textarea id="maker-prompt" maxlength="1500" placeholder="A blue sphere with an orange ring"></textarea></label>
+      <label class="maker-description maker-ai"><input id="maker-ai" type="checkbox"><span id="maker-ai-label">Use a local Ollama model</span></label>
+      <label class="maker-photograph"><span id="maker-upload-label">Choose a photograph</span><input id="maker-photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
     </div>
     <div class="model-nav">
       <button id="maker-create" type="button">Make it</button>
@@ -167,8 +202,6 @@
     <div id="maker-parts"></div>
     <form method="dialog"><button type="submit">Close</button></form>
   </dialog>
-  <section class="offline-controls" aria-labelledby="offline-title"><h2 id="offline-title">Offline library</h2><button id="offline-download" type="button">Download assets</button><p id="offline-status" role="status"></p></section>
-  <footer><a href="https://github.com/prathamjain3d-beep/praya-touch">Praya Touch assets</a><span aria-hidden="true">·</span><a href="https://github.com/thebuggeddev/anatomy">Organ models</a><span aria-hidden="true">·</span><a href="https://vinish.dev/free-3d-models">Vinish 3D models</a></footer>
   <noscript>This explorer requires JavaScript to start its WebAssembly module.</noscript>
 </body>
 </html>

@@ -2,8 +2,8 @@ use crate::catalog::{Entry, Language, Part};
 use glam::Vec2;
 use wasm_bindgen::JsValue;
 use web_sys::{
-    AudioContext, HtmlAudioElement, OscillatorType, SpeechSynthesisUtterance, StereoPannerNode,
-    Window,
+    AudioContext, GainNode, HtmlAudioElement, OscillatorNode, OscillatorType,
+    SpeechSynthesisUtterance, StereoPannerNode, Window,
 };
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub struct Feedback {
     pub sound: bool,
     pub vibration: bool,
     context: Option<AudioContext>,
+    voice: Option<Tone>,
     sample: Option<HtmlAudioElement>,
     sample_pan: Option<StereoPannerNode>,
 }
@@ -19,9 +20,7 @@ impl Feedback {
     pub fn toggle_sound(&mut self) -> Result<bool, JsValue> {
         if self.sound {
             self.sound = false;
-            if let Some(sample) = &self.sample {
-                let _ = sample.pause();
-            }
+            self.stop_audio();
             return Ok(false);
         }
         if self.context.is_none() {
@@ -52,14 +51,22 @@ impl Feedback {
         let pan = (point.x * 2.0 - 1.0).clamp(-1.0, 1.0);
         let height = (1.0 - point.y).clamp(0.0, 1.0);
         let path = sample_path(entry, index);
-        let _ = tone(
-            context,
-            &part.kind,
-            index,
-            pan,
-            height,
-            if path.is_some() { 0.042 } else { 0.14 },
-        );
+        if self.voice.is_none() {
+            self.voice = Tone::new(context).ok();
+        }
+        if let Some(voice) = &mut self.voice {
+            let _ = voice.play(
+                context,
+                &part.kind,
+                index,
+                pan,
+                height,
+                if path.is_some() { 0.042 } else { 0.14 },
+            );
+        }
+        if let Some(audio) = &self.sample {
+            let _ = audio.pause();
+        }
         if let Some(path) = path {
             if self.sample.is_none()
                 && let Ok(audio) = HtmlAudioElement::new()
@@ -79,8 +86,12 @@ impl Feedback {
                 if let Some(panner) = &self.sample_pan {
                     panner.pan().set_value(pan);
                 }
-                let _ = audio.pause();
-                audio.set_src(&format!("upstream/sounds/{path}.m4a"));
+                let source = format!("upstream/sounds/{path}.m4a");
+                if audio.get_attribute("src").as_deref() == Some(&source) {
+                    audio.set_current_time(0.0);
+                } else {
+                    audio.set_src(&source);
+                }
                 audio.set_volume(0.46);
                 if let Ok(promise) = audio.play() {
                     wasm_bindgen_futures::spawn_local(async move {
@@ -121,48 +132,84 @@ impl Feedback {
         {
             speech.cancel();
         }
-        if let Some(sample) = &self.sample {
-            let _ = sample.pause();
-        }
+        self.clear_contact(window);
+    }
+
+    pub fn clear_contact(&mut self, window: &Window) {
+        self.stop_audio();
         if self.vibration {
             Self::stop_vibration(window);
         }
     }
+    fn stop_audio(&mut self) {
+        if let Some(voice) = &mut self.voice {
+            voice.stop();
+        }
+        if let Some(sample) = &self.sample {
+            let _ = sample.pause();
+        }
+    }
 }
 
-fn tone(
-    context: &AudioContext,
-    kind: &str,
-    index: usize,
-    pan: f32,
-    height: f32,
-    amplitude: f32,
-) -> Result<(), JsValue> {
-    let oscillator = context.create_oscillator()?;
-    let gain = context.create_gain()?;
-    let panner = context.create_stereo_panner()?;
-    let semitone = [0.0_f32, 3.0, 5.0, 7.0, 10.0, 12.0, 15.0, 17.0][index % 8];
-    oscillator
-        .frequency()
-        .set_value(220.0 * 2.0_f32.powf(semitone / 12.0 + 0.72 * height - 0.36));
-    oscillator.set_type(match kind {
-        "wall" | "boundary" => OscillatorType::Triangle,
-        "folds" | "branch" => OscillatorType::Square,
-        _ => OscillatorType::Sine,
-    });
-    let time = context.current_time();
-    gain.gain().set_value_at_time(0.001, time)?;
-    gain.gain()
-        .exponential_ramp_to_value_at_time(amplitude, time + 0.018)?;
-    gain.gain()
-        .exponential_ramp_to_value_at_time(0.001, time + 0.24)?;
-    panner.pan().set_value(pan.clamp(-1.0, 1.0));
-    oscillator.connect_with_audio_node(&gain)?;
-    gain.connect_with_audio_node(&panner)?;
-    panner.connect_with_audio_node(&context.destination())?;
-    oscillator.start_with_when(time)?;
-    oscillator.stop_with_when(time + 0.25)?;
-    Ok(())
+struct Tone {
+    gain: GainNode,
+    panner: StereoPannerNode,
+    oscillator: Option<OscillatorNode>,
+}
+
+impl Tone {
+    fn new(context: &AudioContext) -> Result<Self, JsValue> {
+        let gain = context.create_gain()?;
+        let panner = context.create_stereo_panner()?;
+        gain.connect_with_audio_node(&panner)?;
+        panner.connect_with_audio_node(&context.destination())?;
+        Ok(Self {
+            gain,
+            panner,
+            oscillator: None,
+        })
+    }
+
+    fn stop(&mut self) {
+        if let Some(oscillator) = self.oscillator.take() {
+            let _ = oscillator.stop_with_when(0.0);
+            let _ = oscillator.disconnect();
+        }
+    }
+
+    fn play(
+        &mut self,
+        context: &AudioContext,
+        kind: &str,
+        index: usize,
+        pan: f32,
+        height: f32,
+        amplitude: f32,
+    ) -> Result<(), JsValue> {
+        self.stop();
+        let oscillator = context.create_oscillator()?;
+        let semitone = [0.0_f32, 3.0, 5.0, 7.0, 10.0, 12.0, 15.0, 17.0][index % 8];
+        oscillator
+            .frequency()
+            .set_value(220.0 * 2.0_f32.powf(semitone / 12.0 + 0.72 * height - 0.36));
+        oscillator.set_type(match kind {
+            "wall" | "boundary" => OscillatorType::Triangle,
+            "folds" | "branch" => OscillatorType::Square,
+            _ => OscillatorType::Sine,
+        });
+        let time = context.current_time();
+        let gain = self.gain.gain();
+        gain.cancel_scheduled_values(time)?;
+        gain.set_value_at_time(0.001, time)?;
+        gain.exponential_ramp_to_value_at_time(amplitude, time + 0.018)?;
+        gain.exponential_ramp_to_value_at_time(0.001, time + 0.24)?;
+        self.panner.pan().set_value(pan);
+        oscillator.connect_with_audio_node(&self.gain)?;
+        oscillator.start_with_when(time)?;
+        oscillator.stop_with_when(time + 0.25)?;
+        self.oscillator = Some(oscillator);
+        Ok(())
+    }
 }
 
 fn sample_path(entry: &Entry, index: usize) -> Option<String> {

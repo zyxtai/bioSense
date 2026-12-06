@@ -73,25 +73,23 @@ impl HandControl {
             .filter_map(|coordinates| {
                 let coordinates = coordinates.as_chunks::<3>().0;
                 let points = std::array::from_fn(|index| Vec3::from_array(coordinates[index]));
-                let wrist = points[0].truncate();
                 points
                     .iter()
                     .all(|point| point.is_finite())
-                    .then_some((wrist, points))
-            })
-            .take(2)
-            .collect::<Vec<_>>();
-        if hands.is_empty() {
+                    .then_some(points)
+            });
+        let Some(mut points) = hands.next() else {
             self.reset();
             return None;
+        };
+        let mut other = hands.next();
+        if let (Some(wrist), Some(second)) = (self.wrist, other.as_mut())
+            && second[0].truncate().distance_squared(wrist)
+                < points[0].truncate().distance_squared(wrist)
+        {
+            std::mem::swap(&mut points, second);
         }
-        if let Some(wrist) = self.wrist {
-            hands.sort_by(|a, b| {
-                a.0.distance_squared(wrist)
-                    .total_cmp(&b.0.distance_squared(wrist))
-            });
-        }
-        let (wrist, points) = hands[0];
+        let wrist = points[0].truncate();
         let tip = points[8].truncate();
         let center = (points[4] + points[8]).truncate() * 0.5;
         let scale = Vec3::new(1.0, aspect.clamp(0.35, 2.5), 0.55);
@@ -120,10 +118,9 @@ impl HandControl {
 
         let mut orbit = Vec2::ZERO;
         let mut zoom = 1.0;
-        let span = hands
-            .get(1)
-            .filter(|(_, other)| pinched && pinch_ratio(other) < PINCH_EXIT)
-            .map(|(_, other)| {
+        let span = other
+            .filter(|other| pinched && pinch_ratio(other) < PINCH_EXIT)
+            .map(|other| {
                 (center - (other[4] + other[8]).truncate() * 0.5)
                     .length()
                     .max(0.035)

@@ -1,12 +1,14 @@
 use crate::{
     catalog::{Entry, View},
     model::{Material, Model, SurfaceMap, VERTEX_STRIDE, hex_color},
+    model_worker::DecodedModel,
 };
 use glam::{Mat4, Vec2, Vec3};
+use std::cell::{Cell, RefCell};
 use three_d::Context;
 use three_d::context::{self as glow, HasContext};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
+use web_sys::{HtmlCanvasElement, WebGl2RenderingContext, WebGlBuffer, WebGlSync};
 
 const VERTEX: &str = r#"#version 300 es
 layout(location=0) in vec3 position;
@@ -89,8 +91,12 @@ void main() {
 pub struct Scene {
     canvas: HtmlCanvasElement,
     gl: Context,
+    webgl: WebGl2RenderingContext,
     pipeline: Pipeline,
-    pick_frame: glow::Framebuffer,
+    pick_frame: PickTarget,
+    last_pick: Cell<Option<(Vec2, Mat4, Option<usize>)>>,
+    readback: Option<Readback>,
+    matrix_cache: Cell<Option<Projection>>,
     model: Option<GpuModel>,
     camera: Orbit,
     look: i32,
@@ -130,7 +136,27 @@ struct Mesh {
     part: Option<usize>,
 }
 
-#[derive(Default)]
+pub enum PickPoll {
+    Idle,
+    Waiting,
+    Ready(Vec2, Option<usize>),
+}
+
+struct Readback {
+    buffer: WebGlBuffer,
+    bytes: js_sys::Uint8Array,
+    pending: RefCell<Option<(WebGlSync, Vec2, Mat4)>>,
+}
+
+#[derive(Clone, Copy)]
+struct Projection {
+    orbit: Orbit,
+    aspect: f32,
+    fov: f32,
+    matrix: Mat4,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Orbit {
     azimuth: f32,
     polar: f32,
@@ -146,16 +172,31 @@ impl Scene {
         // three-d takes Arc ownership even for the single-threaded WebGL context.
         #[allow(clippy::arc_with_non_send_sync)]
         let gl = Context::from_gl_context(std::sync::Arc::new(glow::Context::from_webgl2_context(
-            webgl,
+            webgl.clone(),
         )))
         .map_err(|error| error.to_string())?;
         let pipeline = Pipeline::new(&gl)?;
-        let pick_frame = picking_framebuffer(&gl)?;
+        let pick_frame = picking_framebuffer(&gl)
+            .inspect_err(|_| unsafe { gl.delete_program(pipeline.program) })?;
+        let readback = webgl.create_buffer().map(|buffer| {
+            webgl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(&buffer));
+            webgl.buffer_data_with_i32(glow::PIXEL_PACK_BUFFER, 4, glow::STREAM_READ);
+            webgl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            Readback {
+                buffer,
+                bytes: js_sys::Uint8Array::new_with_length(4),
+                pending: RefCell::new(None),
+            }
+        });
         Ok(Self {
             canvas,
             gl,
+            webgl,
             pipeline,
             pick_frame,
+            last_pick: Cell::new(None),
+            readback,
+            matrix_cache: Cell::new(None),
             model: None,
             camera: Orbit::default(),
             look: 0,
@@ -164,6 +205,8 @@ impl Scene {
     }
 
     pub fn clear(&mut self) {
+        self.cancel_pick();
+        self.last_pick.set(None);
         if let Some(model) = self.model.take() {
             model.delete(&self.gl);
         }
@@ -171,12 +214,24 @@ impl Scene {
     }
 
     pub fn load(&mut self, model: Model, view: &View) -> Result<(), String> {
-        let gpu = GpuModel::new(&self.gl, model)?;
+        let gpu = GpuModel::new(&self.gl, &self.webgl, ModelUpload::from(model))?;
+        self.replace(gpu, view);
+        Ok(())
+    }
+
+    pub fn load_decoded(&mut self, model: DecodedModel, view: &View) -> Result<(), String> {
+        let gpu = GpuModel::new(&self.gl, &self.webgl, ModelUpload::from(model))?;
+        self.replace(gpu, view);
+        Ok(())
+    }
+
+    fn replace(&mut self, gpu: GpuModel, view: &View) {
+        self.cancel_pick();
+        self.last_pick.set(None);
         if let Some(previous) = self.model.replace(gpu) {
             previous.delete(&self.gl);
         }
         self.reset(view);
-        Ok(())
     }
 
     pub fn set_fov(&mut self, degrees: f32) {
@@ -233,6 +288,14 @@ impl Scene {
     }
 
     fn matrix(&self) -> Mat4 {
+        let aspect = self.canvas.width() as f32 / self.canvas.height().max(1) as f32;
+        if let Some(projection) = self.matrix_cache.get()
+            && projection.orbit == self.camera
+            && projection.aspect == aspect
+            && projection.fov == self.fov
+        {
+            return projection.matrix;
+        }
         let Orbit {
             azimuth,
             polar,
@@ -244,14 +307,20 @@ impl Scene {
                 polar.cos(),
                 polar.sin() * azimuth.cos(),
             );
-        let aspect = self.canvas.width() as f32 / self.canvas.height().max(1) as f32;
         let fov = if aspect < 1.0 {
             2.0 * ((self.fov * 0.5).tan() / aspect.max(0.55)).atan()
         } else {
             self.fov
         };
-        Mat4::perspective_rh_gl(fov, aspect, 0.05, 80.0)
-            * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y)
+        let matrix = Mat4::perspective_rh_gl(fov, aspect, 0.05, 80.0)
+            * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
+        self.matrix_cache.set(Some(Projection {
+            orbit: self.camera,
+            aspect,
+            fov: self.fov,
+            matrix,
+        }));
+        matrix
     }
 
     pub fn markers(&self) -> Vec<Option<Vec2>> {
@@ -272,6 +341,109 @@ impl Scene {
     }
 
     pub fn pick(&self, pointer: Vec2, entry: &Entry) -> Option<usize> {
+        self.cancel_pick();
+        let matrix = self.matrix();
+        if let Some((last_pointer, last_matrix, result)) = self.last_pick.get()
+            && last_pointer == pointer
+            && last_matrix == matrix
+        {
+            return result;
+        }
+        self.draw_pick(pointer, entry, matrix)?;
+        let mut sample = [0; 4];
+        unsafe {
+            self.gl.read_pixels(
+                0,
+                0,
+                1,
+                1,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut sample)),
+            );
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        let result = self.interpret_pick(entry, sample);
+        self.last_pick.set(Some((pointer, matrix, result)));
+        result
+    }
+
+    pub fn queue_pick(&self, pointer: Vec2, entry: &Entry) -> PickPoll {
+        let matrix = self.matrix();
+        if let Some((last_pointer, last_matrix, result)) = self.last_pick.get()
+            && last_pointer == pointer
+            && last_matrix == matrix
+        {
+            return PickPoll::Ready(pointer, result);
+        }
+        let Some(readback) = &self.readback else {
+            return PickPoll::Ready(pointer, self.pick(pointer, entry));
+        };
+        if readback.pending.borrow().is_some() {
+            return PickPoll::Waiting;
+        }
+        if self.draw_pick(pointer, entry, matrix).is_none() {
+            return PickPoll::Ready(pointer, None);
+        }
+        let gl = &self.webgl;
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(&readback.buffer));
+        let request = gl.read_pixels_with_i32(0, 0, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, 0);
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
+        if request.is_ok()
+            && let Some(fence) = gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0)
+        {
+            gl.flush();
+            *readback.pending.borrow_mut() = Some((fence, pointer, matrix));
+            PickPoll::Waiting
+        } else {
+            PickPoll::Ready(pointer, self.pick(pointer, entry))
+        }
+    }
+
+    pub fn poll_pick(&self, entry: &Entry) -> PickPoll {
+        let Some(readback) = &self.readback else {
+            return PickPoll::Idle;
+        };
+        let mut pending = readback.pending.borrow_mut();
+        let Some((fence, pointer, matrix)) = pending.as_ref() else {
+            return PickPoll::Idle;
+        };
+        let gl = &self.webgl;
+        let state = gl.client_wait_sync_with_u32(fence, 0, 0);
+        if state == glow::TIMEOUT_EXPIRED {
+            return PickPoll::Waiting;
+        }
+        let (pointer, matrix) = (*pointer, *matrix);
+        gl.delete_sync(Some(fence));
+        *pending = None;
+        drop(pending);
+        if state == glow::WAIT_FAILED {
+            return PickPoll::Ready(pointer, None);
+        }
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(&readback.buffer));
+        gl.get_buffer_sub_data_with_i32_and_array_buffer_view(
+            glow::PIXEL_PACK_BUFFER,
+            0,
+            &readback.bytes,
+        );
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        let mut sample = [0; 4];
+        readback.bytes.copy_to(&mut sample);
+        let result = self.interpret_pick(entry, sample);
+        self.last_pick.set(Some((pointer, matrix, result)));
+        PickPoll::Ready(pointer, result)
+    }
+
+    pub fn cancel_pick(&self) {
+        if let Some(readback) = &self.readback
+            && let Some((fence, _, _)) = readback.pending.borrow_mut().take()
+        {
+            self.webgl.delete_sync(Some(&fence));
+        }
+    }
+
+    fn draw_pick(&self, pointer: Vec2, entry: &Entry, matrix: Mat4) -> Option<()> {
         let model = self.model.as_ref()?;
         if entry.parts.is_empty() {
             return None;
@@ -286,16 +458,15 @@ impl Scene {
             2.0 * pointer.y - 1.0,
             0.0,
         ));
-        let mut sample = [0; 4];
         // A one-pixel framebuffer samples exactly the geometry under the fingertip.
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.pick_frame));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.pick_frame.frame));
             gl.viewport(0, 0, 1, 1);
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             self.render(
                 model,
-                crop * self.matrix(),
+                crop * matrix,
                 None,
                 if model.surface.is_some() || entry.group == "organs" {
                     2
@@ -303,17 +474,12 @@ impl Scene {
                     1
                 },
             );
-            gl.read_pixels(
-                0,
-                0,
-                1,
-                1,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut sample)),
-            );
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
+        Some(())
+    }
+
+    fn interpret_pick(&self, entry: &Entry, sample: [u8; 4]) -> Option<usize> {
+        let model = self.model.as_ref()?;
         if let Some(surface) = &model.surface {
             if sample[3] == 0 {
                 return None;
@@ -492,33 +658,160 @@ impl Pipeline {
     }
 }
 
+impl Drop for Scene {
+    fn drop(&mut self) {
+        self.cancel_pick();
+        if let Some(readback) = &self.readback {
+            self.webgl.delete_buffer(Some(&readback.buffer));
+        }
+        if let Some(model) = self.model.take() {
+            model.delete(&self.gl);
+        }
+        unsafe {
+            self.gl.delete_program(self.pipeline.program);
+            self.pick_frame.delete(&self.gl);
+        }
+    }
+}
+
+enum Upload<T> {
+    Rust(T),
+    Browser(js_sys::Object),
+}
+
+struct MeshUpload {
+    vertices: Upload<Vec<f32>>,
+    indices: Upload<Vec<u32>>,
+    count: i32,
+    material: Material,
+    part: Option<usize>,
+}
+
+struct TextureUpload {
+    id: usize,
+    width: i32,
+    height: i32,
+    pixels: Upload<Vec<u8>>,
+}
+
+struct ModelUpload {
+    meshes: Vec<MeshUpload>,
+    textures: Vec<TextureUpload>,
+    anchors: Vec<Option<Vec3>>,
+    surface: Option<SurfaceMap>,
+    part_colors: Vec<Option<Vec3>>,
+}
+
+impl From<Model> for ModelUpload {
+    fn from(model: Model) -> Self {
+        Self {
+            meshes: model
+                .primitives
+                .into_iter()
+                .map(|mesh| MeshUpload {
+                    vertices: Upload::Rust(mesh.vertices),
+                    count: mesh.indices.len() as i32,
+                    indices: Upload::Rust(mesh.indices),
+                    material: mesh.material,
+                    part: mesh.part,
+                })
+                .collect(),
+            textures: model
+                .textures
+                .into_iter()
+                .map(|(id, image)| TextureUpload {
+                    id,
+                    width: image.width() as i32,
+                    height: image.height() as i32,
+                    pixels: Upload::Rust(image.into_raw()),
+                })
+                .collect(),
+            anchors: model.anchors,
+            surface: model.surface,
+            part_colors: model.part_colors,
+        }
+    }
+}
+
+impl From<DecodedModel> for ModelUpload {
+    fn from(model: DecodedModel) -> Self {
+        Self {
+            meshes: model
+                .meshes
+                .into_iter()
+                .map(|(vertices, indices, material, part)| MeshUpload {
+                    vertices: Upload::Browser(vertices.into()),
+                    count: indices.length() as i32,
+                    indices: Upload::Browser(indices.into()),
+                    material,
+                    part,
+                })
+                .collect(),
+            textures: model
+                .textures
+                .into_iter()
+                .map(|(id, width, height, pixels)| TextureUpload {
+                    id,
+                    width,
+                    height,
+                    pixels: Upload::Browser(pixels.into()),
+                })
+                .collect(),
+            anchors: model.anchors,
+            surface: None,
+            part_colors: model.part_colors,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PickTarget {
+    frame: glow::Framebuffer,
+    color: glow::Renderbuffer,
+    depth: glow::Renderbuffer,
+}
+
+impl PickTarget {
+    unsafe fn delete(self, gl: &Context) {
+        unsafe {
+            gl.delete_framebuffer(self.frame);
+            gl.delete_renderbuffer(self.color);
+            gl.delete_renderbuffer(self.depth);
+        }
+    }
+}
+
 impl GpuModel {
-    fn new(gl: &Context, model: Model) -> Result<Self, String> {
+    fn new(
+        gl: &Context,
+        webgl: &WebGl2RenderingContext,
+        model: ModelUpload,
+    ) -> Result<Self, String> {
         let mut gpu = Self {
-            meshes: Vec::new(),
+            meshes: Vec::with_capacity(model.meshes.len()),
             textures: std::collections::HashMap::new(),
             anchors: model.anchors,
             surface: model.surface,
             part_colors: model.part_colors,
         };
         let result = (|| {
-            for (key, image) in model.textures {
-                let width = image.width() as i32;
-                let height = image.height() as i32;
+            for image in model.textures {
                 unsafe {
                     let texture = gl.create_texture()?;
+                    gpu.textures.insert(image.id, texture);
                     gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                    gl.tex_image_2d(
-                        glow::TEXTURE_2D,
-                        0,
-                        glow::RGBA8 as i32,
-                        width,
-                        height,
-                        0,
-                        glow::RGBA,
-                        glow::UNSIGNED_BYTE,
-                        glow::PixelUnpackData::Slice(Some(image.as_raw())),
-                    );
+                    match image.pixels {
+                        Upload::Rust(bytes) => gl.tex_image_2d(
+                            glow::TEXTURE_2D, 0, glow::RGBA8 as i32, image.width, image.height,
+                            0, glow::RGBA, glow::UNSIGNED_BYTE,
+                            glow::PixelUnpackData::Slice(Some(&bytes)),
+                        ),
+                        Upload::Browser(bytes) => webgl
+                            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+                                glow::TEXTURE_2D, 0, glow::RGBA8 as i32, image.width, image.height,
+                                0, glow::RGBA, glow::UNSIGNED_BYTE, Some(&bytes),
+                            ).map_err(|error| format!("{error:?}"))?,
+                    }
                     gl.tex_parameter_i32(
                         glow::TEXTURE_2D,
                         glow::TEXTURE_MIN_FILTER,
@@ -530,27 +823,53 @@ impl GpuModel {
                         glow::LINEAR as i32,
                     );
                     gl.generate_mipmap(glow::TEXTURE_2D);
-                    gpu.textures.insert(key, texture);
                 }
             }
-            for primitive in model.primitives {
+            for primitive in model.meshes {
                 unsafe {
                     let vao = gl.create_vertex_array()?;
-                    let vertices = gl.create_buffer()?;
-                    let indices = gl.create_buffer()?;
+                    let vertices = match gl.create_buffer() {
+                        Ok(buffer) => buffer,
+                        Err(error) => {
+                            gl.delete_vertex_array(vao);
+                            return Err(error);
+                        }
+                    };
+                    let indices = match gl.create_buffer() {
+                        Ok(buffer) => buffer,
+                        Err(error) => {
+                            gl.delete_buffer(vertices);
+                            gl.delete_vertex_array(vao);
+                            return Err(error);
+                        }
+                    };
                     gl.bind_vertex_array(Some(vao));
                     gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
-                    gl.buffer_data_u8_slice(
-                        glow::ARRAY_BUFFER,
-                        primitive.vertices.as_slice().as_bytes(),
-                        glow::STATIC_DRAW,
-                    );
+                    match primitive.vertices {
+                        Upload::Rust(data) => gl.buffer_data_u8_slice(
+                            glow::ARRAY_BUFFER,
+                            data.as_slice().as_bytes(),
+                            glow::STATIC_DRAW,
+                        ),
+                        Upload::Browser(data) => webgl.buffer_data_with_array_buffer_view(
+                            glow::ARRAY_BUFFER,
+                            &data,
+                            glow::STATIC_DRAW,
+                        ),
+                    }
                     gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
-                    gl.buffer_data_u8_slice(
-                        glow::ELEMENT_ARRAY_BUFFER,
-                        primitive.indices.as_slice().as_bytes(),
-                        glow::STATIC_DRAW,
-                    );
+                    match primitive.indices {
+                        Upload::Rust(data) => gl.buffer_data_u8_slice(
+                            glow::ELEMENT_ARRAY_BUFFER,
+                            data.as_slice().as_bytes(),
+                            glow::STATIC_DRAW,
+                        ),
+                        Upload::Browser(data) => webgl.buffer_data_with_array_buffer_view(
+                            glow::ELEMENT_ARRAY_BUFFER,
+                            &data,
+                            glow::STATIC_DRAW,
+                        ),
+                    }
                     for (location, size, offset) in [(0, 3, 0), (1, 3, 12), (2, 2, 24), (3, 4, 32)]
                     {
                         gl.enable_vertex_attrib_array(location);
@@ -567,7 +886,7 @@ impl GpuModel {
                         vao,
                         vertices,
                         indices,
-                        count: primitive.indices.len() as i32,
+                        count: primitive.count,
                         material: primitive.material,
                         part: primitive.part,
                     });
@@ -598,11 +917,21 @@ impl GpuModel {
     }
 }
 
-fn picking_framebuffer(gl: &Context) -> Result<glow::Framebuffer, String> {
+fn picking_framebuffer(gl: &Context) -> Result<PickTarget, String> {
     unsafe {
         let frame = gl.create_framebuffer()?;
-        let color = gl.create_renderbuffer()?;
-        let depth = gl.create_renderbuffer()?;
+        let color = gl
+            .create_renderbuffer()
+            .inspect_err(|_| gl.delete_framebuffer(frame))?;
+        let depth = gl.create_renderbuffer().inspect_err(|_| {
+            gl.delete_renderbuffer(color);
+            gl.delete_framebuffer(frame);
+        })?;
+        let target = PickTarget {
+            frame,
+            color,
+            depth,
+        };
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(frame));
         gl.bind_renderbuffer(glow::RENDERBUFFER, Some(color));
         gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, 1, 1);
@@ -623,8 +952,9 @@ fn picking_framebuffer(gl: &Context) -> Result<glow::Framebuffer, String> {
         let complete = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
         gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         if complete {
-            Ok(frame)
+            Ok(target)
         } else {
+            target.delete(gl);
             Err("Unable to create touch buffer".into())
         }
     }

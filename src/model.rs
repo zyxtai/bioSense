@@ -133,16 +133,44 @@ impl Model {
                 .collect(),
         };
         model.normalize(entry)?;
+        model.batch_adjacent_geometry();
         Ok(model)
     }
 
+    fn batch_adjacent_geometry(&mut self) {
+        // Keep triangle order and part anchors identical, including in X-ray mode.
+        let meshes = std::mem::take(&mut self.primitives);
+        let mut combined: Vec<Geometry> = Vec::with_capacity(meshes.len());
+        for mesh in meshes {
+            if let Some(previous) = combined.last_mut()
+                && previous.part == mesh.part
+                && previous.material.color == mesh.material.color
+                && previous.material.alpha == mesh.material.alpha
+                && previous.material.unlit == mesh.material.unlit
+                && previous.material.cutoff == mesh.material.cutoff
+                && previous.material.texture == mesh.material.texture
+            {
+                let offset = (previous.vertices.len() / STRIDE) as u32;
+                previous
+                    .indices
+                    .extend(mesh.indices.into_iter().map(|index| index + offset));
+                previous.vertices.extend(mesh.vertices);
+            } else {
+                combined.push(mesh);
+            }
+        }
+        self.primitives = combined;
+    }
+
     pub fn load(bytes: &[u8], entry: &Entry) -> Result<Self, String> {
-        let gltf =
-            gltf::Gltf::from_slice_without_validation(bytes).map_err(|error| error.to_string())?;
-        let buffer = gltf.blob.as_deref().ok_or("Missing model buffer")?;
-        let scene = gltf
+        let glb = gltf::binary::Glb::from_slice(bytes).map_err(|error| error.to_string())?;
+        let json =
+            gltf::json::deserialize::from_slice(&glb.json).map_err(|error| error.to_string())?;
+        let document = gltf::Document::from_json_without_validation(json);
+        let buffer = glb.bin.as_deref().ok_or("Missing model buffer")?;
+        let scene = document
             .default_scene()
-            .or_else(|| gltf.scenes().next())
+            .or_else(|| document.scenes().next())
             .ok_or("Missing model scene")?;
         let mut model = Self {
             primitives: Vec::new(),
@@ -156,7 +184,7 @@ impl Model {
                 .collect(),
         };
         for node in scene.nodes() {
-            model.load_node(node, Mat4::IDENTITY, &gltf.document, buffer, entry)?;
+            model.load_node(node, Mat4::IDENTITY, &document, buffer, entry)?;
         }
         model.normalize(entry)?;
         Ok(model)
@@ -233,31 +261,34 @@ impl Model {
         if !positions.iter().all(|position| position.is_finite()) {
             return Err("Model positions must be finite".into());
         }
-        let normals = if attributes.normals.len() == count {
-            let normal_matrix = transform.inverse().transpose();
-            attributes
-                .normals
-                .into_iter()
-                .map(|n| {
-                    normal_matrix
-                        .transform_vector3(Vec3::from_array(n))
-                        .normalize_or_zero()
-                })
-                .collect()
-        } else {
-            vertex_normals(&positions, &indices)
-        };
+        let normal_matrix =
+            (attributes.normals.len() == count).then(|| transform.inverse().transpose());
+        let generated_normals = normal_matrix
+            .is_none()
+            .then(|| vertex_normals(&positions, &indices));
         let mut vertices = Vec::with_capacity(count * STRIDE);
-        let mapping = texture.as_ref().and_then(|info| info.texture_transform());
-        for (index, (position, normal)) in positions.into_iter().zip(normals).enumerate() {
-            let mut uv = attributes.uv.get(index).copied().unwrap_or_default();
-            if let Some(mapping) = &mapping {
+        let mapping = texture
+            .as_ref()
+            .and_then(|info| info.texture_transform())
+            .map(|mapping| {
                 let [sx, sy] = mapping.scale();
                 let [tx, ty] = mapping.offset();
                 let (sine, cosine) = mapping.rotation().sin_cos();
+                (Vec2::new(sx, sy), Vec2::new(tx, ty), sine, cosine)
+            });
+        for (index, position) in positions.into_iter().enumerate() {
+            let normal = if let Some(matrix) = normal_matrix {
+                matrix
+                    .transform_vector3(Vec3::from_array(attributes.normals[index]))
+                    .normalize_or_zero()
+            } else {
+                generated_normals.as_ref().expect("Generated normals")[index]
+            };
+            let mut uv = attributes.uv.get(index).copied().unwrap_or_default();
+            if let Some((scale, offset, sine, cosine)) = mapping {
                 uv = [
-                    cosine * sx * uv[0] - sine * sy * uv[1] + tx,
-                    sine * sx * uv[0] + cosine * sy * uv[1] + ty,
+                    cosine * scale.x * uv[0] - sine * scale.y * uv[1] + offset.x,
+                    sine * scale.x * uv[0] + cosine * scale.y * uv[1] + offset.y,
                 ];
             }
             vertices.extend(position.to_array());
