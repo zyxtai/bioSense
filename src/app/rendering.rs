@@ -157,7 +157,7 @@ impl App {
         let scale = Vec2::new(width as f32, height as f32);
         context.clear_rect(0.0, 0.0, f64::from(width), f64::from(height));
         context.set_line_width(2.1);
-        context.set_stroke_style_str("#ff7a45a9");
+        context.set_stroke_style_str(&self.overlay_colors.trail);
         context.begin_path();
         for (index, point) in self.trail.iter().enumerate() {
             let point = *point * scale;

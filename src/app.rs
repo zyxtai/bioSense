@@ -60,6 +60,7 @@ struct App {
     preview_entry: Cell<Option<usize>>,
     scene_dirty: Cell<bool>,
     markers: Vec<Element>,
+    overlay_colors: OverlayColors,
     language: Language,
     entry: usize,
     part: Option<usize>,
@@ -93,6 +94,13 @@ struct App {
     finger: usize,
     projects: Vec<Project>,
     maker_selected: Option<usize>,
+}
+
+#[derive(Default)]
+struct OverlayColors {
+    fingertip: String,
+    pinch: String,
+    trail: String,
 }
 
 pub fn start() -> Result<(), JsValue> {
@@ -154,6 +162,7 @@ pub fn start() -> Result<(), JsValue> {
         preview_entry: Cell::default(),
         scene_dirty: Cell::default(),
         markers: Vec::new(),
+        overlay_colors: OverlayColors::default(),
         language,
         entry: initial,
         part: None,
@@ -1094,6 +1103,16 @@ impl App {
             "theme" | "size" => {
                 if let Some(html) = self.document.document_element() {
                     let _ = html.set_attribute(&format!("data-{id}"), &value);
+                    if id == "theme"
+                        && let Ok(Some(style)) = self.window.get_computed_style(&html)
+                    {
+                        let color = |token| style.get_property_value(token).unwrap_or_default();
+                        self.overlay_colors = OverlayColors {
+                            fingertip: color("--accent-text"),
+                            pinch: color("--caution"),
+                            trail: color("--touch-trail"),
+                        };
+                    }
                 }
             }
             "look" => {

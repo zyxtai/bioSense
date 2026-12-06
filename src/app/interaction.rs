@@ -289,7 +289,11 @@ impl App {
         let context = context.unchecked_into::<web_sys::CanvasRenderingContext2d>();
         let scale = Vec2::new(width as f32, height as f32);
         context.clear_rect(0.0, 0.0, f64::from(width), f64::from(height));
-        let color = if frame.pinched { "#f7cc71" } else { "#ff7a45" };
+        let color = if frame.pinched {
+            &self.overlay_colors.pinch
+        } else {
+            &self.overlay_colors.fingertip
+        };
         context.set_stroke_style_str(color);
         context.set_fill_style_str(color);
         context.set_line_width(if mode == "glove" { 11.0 } else { 1.5 });

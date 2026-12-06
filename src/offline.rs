@@ -3,8 +3,9 @@ use serde::Deserialize;
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Cache, Headers, MessagePort, RegistrationOptions, Request, RequestMode, Response, ResponseInit,
-    ServiceWorkerGlobalScope, ServiceWorkerRegistration, Url, Window,
+    Cache, Headers, MessagePort, RegistrationOptions, Request, RequestCache, RequestInit,
+    RequestMode, Response, ResponseInit, ServiceWorkerGlobalScope, ServiceWorkerRegistration, Url,
+    Window,
 };
 
 const RECENT_LIMIT: u32 = 12;
@@ -80,8 +81,16 @@ async fn cached(cache: &Cache, url: &str) -> Result<Option<Response>, JsValue> {
         .ok())
 }
 
-async fn fetch_url(scope: &ServiceWorkerGlobalScope, url: &str) -> Result<Response, JsValue> {
-    let response = JsFuture::from(scope.fetch_with_str(url))
+async fn fetch_url(
+    scope: &ServiceWorkerGlobalScope,
+    url: &str,
+    refresh: bool,
+) -> Result<Response, JsValue> {
+    let request = RequestInit::new();
+    if refresh {
+        request.set_cache(RequestCache::Reload);
+    }
+    let response = JsFuture::from(scope.fetch_with_str_and_init(url, &request))
         .await?
         .dyn_into::<Response>()?;
     if !response.ok() {
@@ -98,10 +107,15 @@ async fn inventory(response: &Response) -> Result<Inventory, JsValue> {
     serde_json::from_str(&text).map_err(|error| error.to_string().into())
 }
 
-async fn save(scope: &ServiceWorkerGlobalScope, cache: &Cache, path: &str) -> Result<(), JsValue> {
+async fn save(
+    scope: &ServiceWorkerGlobalScope,
+    cache: &Cache,
+    path: &str,
+    refresh: bool,
+) -> Result<(), JsValue> {
     let url = scope_url(scope, path)?;
     if cached(cache, &url).await?.is_none() {
-        let response = fetch_url(scope, &url).await?;
+        let response = fetch_url(scope, &url, refresh).await?;
         JsFuture::from(cache.put_with_str(&url, &response)).await?;
     }
     Ok(())
@@ -112,11 +126,17 @@ pub async fn install_offline(shell: String) -> Result<(), JsValue> {
     let scope = worker();
     let cache = open(&scope, &shell).await?;
     let url = scope_url(&scope, MANIFEST)?;
-    let response = fetch_url(&scope, &url).await?;
+    let response = fetch_url(&scope, &url, true).await?;
     let files = inventory(&response.clone()?).await?;
     JsFuture::from(cache.put_with_str(&url, &response)).await?;
-    let mut downloads =
-        stream::iter(files.shell.iter().map(|name| save(&scope, &cache, name))).buffer_unordered(5);
+    let mut downloads = stream::iter(files.shell.iter().map(|name| {
+        // Hashed outputs already identify their contents and can reuse the HTTP cache.
+        let refresh = !name.starts_with("praya-touch-rs-")
+            && !name.starts_with("style-")
+            && !name.starts_with("snippets/");
+        save(&scope, &cache, name, refresh)
+    }))
+    .buffer_unordered(5);
     while let Some(result) = downloads.next().await {
         result?;
     }
@@ -228,7 +248,7 @@ pub async fn remember_model(path: String, pack: String) -> Result<(), JsValue> {
             .await?
             .is_none()
     {
-        let response = fetch_url(&scope, &url).await?;
+        let response = fetch_url(&scope, &url, false).await?;
         save_recent(&scope.caches()?, &pack, &url, &response).await?;
     }
     Ok(())
@@ -365,7 +385,7 @@ pub async fn download_offline(
                 return Ok(());
             }
         }
-        save(scope, cache, name).await
+        save(scope, cache, name, false).await
     }))
     .buffer_unordered(6);
     let mut complete = 0;

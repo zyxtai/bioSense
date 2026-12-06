@@ -43,6 +43,7 @@
   --accent: #ff5a1f;
   --accent-text: #ff7a45;
   --accent-tint: #ff5a1f1f;
+  --touch-trail: #ff7a45a9;
   --on-accent: #190c07;
   --sign-paper: #e8e9ec;
   --caution: #f7cc71;
@@ -79,6 +80,7 @@
   --accent: #ee4f1a;
   --accent-text: #9e3011;
   --accent-tint: #ec541b16;
+  --touch-trail: #9e3011a9;
   --on-accent: #190c07;
   --caution: #805300;
   --error: #9a2626;
@@ -101,6 +103,7 @@
   --accent: #ff9f73;
   --accent-text: #ffb896;
   --accent-tint: #ff8a4c33;
+  --touch-trail: #ffb896cf;
   --stage-center: #101010;
   --stage-mid: #060606;
   --guide: #ffffff4d;
